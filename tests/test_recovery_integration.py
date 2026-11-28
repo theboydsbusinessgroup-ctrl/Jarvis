@@ -24,3 +24,16 @@ class RecoveryIntegrationTests(unittest.TestCase):
             self.assertEqual(data['metrics']['recoverable_value_identified'],0)
 
 if __name__=='__main__':unittest.main()
+
+
+class RevenueFeedStateTests(unittest.TestCase):
+    def test_connected_feed_reports_net_of_refunds(self):
+        from unittest.mock import patch
+        from src.core.command_router import route_command
+        feed = {'status': 'webhook_receipts_only', 'scope': 'productized_ai', 'gross_revenue': 98.0,
+                'net_revenue': 0.0, 'refunds': 98.0, 'observed_at': '2026-11-28T00:00:00Z'}
+        with patch('api.index.load_revenue_feed', return_value=feed):
+            state = build_state()
+        self.assertEqual(state['verified_revenue']['net_revenue'], 0.0)
+        reply = route_command('status report', state).reply
+        self.assertIn('$0.00 verified revenue', reply)

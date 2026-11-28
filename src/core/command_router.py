@@ -31,7 +31,7 @@ def route_command(transcript: str, state: dict[str, Any]) -> CommandDecision:
     portfolio = state.get("portfolio", {})
     revenue = state.get("verified_revenue", {})
     recovery = state.get("revenue_recovery", {})
-    gross = revenue.get("gross_revenue")
+    gross = revenue.get("net_revenue", revenue.get("gross_revenue"))
     revenue_available = (
         gross is not None
         and revenue.get("status") not in {"not_connected", "unavailable", "unknown"}

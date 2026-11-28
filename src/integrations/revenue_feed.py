@@ -15,7 +15,7 @@ def load_revenue_feed():
             data=json.loads(response.read(65537))
         if data.get('scope')!='productized_ai' or data.get('status')!='webhook_receipts_only':
             raise ValueError('Unexpected revenue feed')
-        return {key:data.get(key) for key in ('status','scope','currency','gross_revenue','live_captures',
+        return {key:data.get(key) for key in ('status','scope','currency','gross_revenue','net_revenue','refunds','live_captures',
             'observed_at','refunds','fees','contribution','settlement_verified','jobs','reconciliation')}
     except Exception:
         return {'status':'unavailable','gross_revenue':None,'scope':'productized_ai'}

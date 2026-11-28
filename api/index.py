@@ -50,8 +50,9 @@ def build_state() -> dict[str, Any]:
         "schema_version": "1.2",
         "portfolio": health,
         "allocation": allocator.config["baseline_percent"],
-        "verified_revenue": {**ledger.summary(), "status": "not_connected", "observed_at": None,
-                             "note": "No durable authoritative revenue feed is connected to this endpoint. Empty ledger totals do not establish portfolio revenue."},
+        "verified_revenue": {**ledger.summary(), "observed_at": None,
+                             **{k: v for k, v in load_revenue_feed().items() if v is not None},
+                             "note": "Content Pack webhook receipts net of recorded refunds; other lanes are not connected."},
         "revenue_recovery": recovery,
         "guardrails": {
             "revenue_truth": "verified_only",
