@@ -113,6 +113,7 @@
     var msgs = history.slice(-12);
     // History ends with the new user turn; the first sent turn must be a user turn.
     while (msgs.length && msgs[0].role !== "user") msgs.shift();
+    msgs = msgs.map(function (m) { return { role: m.role, content: String(m.content).slice(0, 1500) }; });
     fetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },

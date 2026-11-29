@@ -35,6 +35,27 @@ function json(body, status = 200) {
   });
 }
 
+const MAX_BODY_BYTES = 8192;
+
+// Reads and parses the body, enforcing MAX_BODY_BYTES on Content-Length and on the real text.
+// Returns { body } or { response }.
+async function readBody(request) {
+  const len = Number(request.headers.get("Content-Length"));
+  if (Number.isFinite(len) && len > MAX_BODY_BYTES) return { response: json({ error: "payload_too_large" }, 413) };
+  let text;
+  try {
+    text = await request.text();
+  } catch {
+    return { response: json({ error: "invalid_json" }, 400) };
+  }
+  if (text.length > MAX_BODY_BYTES) return { response: json({ error: "payload_too_large" }, 413) };
+  try {
+    return { body: JSON.parse(text) };
+  } catch {
+    return { response: json({ error: "invalid_json" }, 400) };
+  }
+}
+
 function sameOrigin(request) {
   const origin = request.headers.get("Origin");
   if (!origin) return false;
@@ -66,12 +87,9 @@ export async function onRequestPost({ request, env }) {
   const ip = request.headers.get("CF-Connecting-IP") || "unknown";
   if (limited(ip)) return json({ error: "rate_limited", fallback: true }, 429);
 
-  let body;
-  try {
-    body = await request.json();
-  } catch {
-    return json({ error: "invalid_json" }, 400);
-  }
+  const parsed = await readBody(request);
+  if (parsed.response) return parsed.response;
+  const body = parsed.body;
   const bad = validate(body);
   if (bad) return json({ error: bad }, 400);
 
