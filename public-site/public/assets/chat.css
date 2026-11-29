@@ -1,0 +1,44 @@
+/* Chat widget. Uses theme tokens from site.css only. */
+.bbg-chat__launcher {
+  position: fixed; z-index: 1000;
+  right: max(16px, env(safe-area-inset-right, 0px));
+  bottom: max(16px, env(safe-area-inset-bottom, 0px));
+  min-height: 3rem; padding: .6rem 1.1rem;
+  font: 600 1rem/1.2 var(--font-body);
+  background: var(--accent); color: var(--accent-ink);
+  border: 1.5px solid var(--accent); border-radius: var(--radius);
+  box-shadow: var(--shadow); cursor: pointer;
+}
+.bbg-chat__launcher:hover { box-shadow: 0 3px 0 var(--ink); }
+.bbg-chat__panel {
+  position: fixed; z-index: 1001;
+  right: max(16px, env(safe-area-inset-right, 0px));
+  bottom: max(16px, env(safe-area-inset-bottom, 0px));
+  width: min(24rem, calc(100vw - 2rem));
+  height: min(34rem, calc(100dvh - 2rem - env(safe-area-inset-bottom, 0px)));
+  display: flex; flex-direction: column; overflow: hidden;
+  background: var(--surface); color: var(--ink);
+  border: 1.5px solid var(--ink); border-radius: var(--radius);
+  box-shadow: var(--shadow); font-family: var(--font-body); font-size: .95rem; line-height: 1.45;
+}
+.bbg-chat__panel[hidden], .bbg-chat__launcher[hidden] { display: none; }
+.bbg-chat__head { display: flex; align-items: flex-start; justify-content: space-between; gap: .5rem; padding: .7rem .85rem; background: var(--accent); color: var(--accent-ink); }
+.bbg-chat__title { font-family: var(--font-display); font-weight: 700; font-size: 1.05rem; margin: 0; }
+.bbg-chat__note { font-size: .8rem; margin: .15rem 0 0; max-width: none; opacity: .95; }
+.bbg-chat__close { flex: none; min-width: 2.25rem; min-height: 2.25rem; background: transparent; color: inherit; border: 1px solid currentColor; border-radius: var(--radius); font: 600 1rem/1 var(--font-body); cursor: pointer; }
+.bbg-chat__log { flex: 1; overflow-y: auto; padding: .8rem; display: flex; flex-direction: column; gap: .55rem; background: var(--paper); }
+.bbg-chat__msg { max-width: 88%; padding: .5rem .7rem; border-radius: var(--radius); overflow-wrap: anywhere; white-space: pre-wrap; border: 1px solid var(--rule); }
+.bbg-chat__msg--bot { align-self: flex-start; background: var(--surface); color: var(--ink); }
+.bbg-chat__msg--user { align-self: flex-end; background: var(--accent-soft); color: var(--ink); border-color: var(--accent); }
+.bbg-chat__chips { display: flex; flex-wrap: wrap; gap: .4rem; padding: .5rem .8rem 0; background: var(--paper); }
+.bbg-chat__chips:empty { display: none; }
+.bbg-chat__chip { font: 500 .85rem/1.2 var(--font-body); padding: .35rem .6rem; color: var(--ink); background: var(--surface); border: 1px solid var(--rule); border-radius: 999px; cursor: pointer; text-align: left; }
+.bbg-chat__chip:hover { border-color: var(--accent); background: var(--accent-soft); }
+.bbg-chat__form { display: flex; gap: .5rem; padding: .7rem .8rem; border-top: 1px solid var(--rule); background: var(--surface); }
+.bbg-chat__input { flex: 1; min-width: 0; font: inherit; color: var(--ink); background: var(--surface); border: 1.5px solid var(--rule); border-radius: var(--radius); padding: .5rem .65rem; }
+.bbg-chat__input:focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px var(--accent-soft); }
+.bbg-chat__send { flex: none; font: 600 .95rem/1.2 var(--font-body); padding: .5rem .9rem; background: var(--accent); color: var(--accent-ink); border: 1.5px solid var(--accent); border-radius: var(--radius); cursor: pointer; }
+.bbg-chat__send:disabled { opacity: .6; cursor: default; }
+@media (max-width: 480px) {
+  .bbg-chat__panel { right: 0; bottom: 0; width: 100vw; height: 100dvh; border-radius: 0; padding-bottom: env(safe-area-inset-bottom, 0px); }
+}
