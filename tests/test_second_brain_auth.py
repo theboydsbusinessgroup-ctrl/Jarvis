@@ -40,7 +40,7 @@ class SecondBrainSecurityTests(unittest.TestCase):
         self.assertIsNone(result['observed_at'])
 
     def test_reasoning_only_response_is_not_returned_as_final_answer(self):
-        with patch.dict(os.environ, {'OPENROUTER_API_KEY': 'test-key'}), \
+        with patch.dict(os.environ, {'JARVIS_LLM_API_KEY': 'test-key'}), \
              patch('src.integrations.second_brain.build_context_packet', return_value='test packet'), \
              patch('src.integrations.second_brain._request_json', return_value={
                  'choices': [{'message': {'content': '', 'reasoning': 'private internal reasoning'}}],
@@ -49,3 +49,42 @@ class SecondBrainSecurityTests(unittest.TestCase):
         self.assertEqual(result.status, 'error')
         self.assertIsNone(result.response)
         self.assertNotIn('private internal reasoning', result.error)
+
+
+OK_BODY = {'choices': [{'message': {'content': 'APPROVE'}}]}
+
+
+def _call(env, clear=('JARVIS_LLM_API_KEY', 'OPENROUTER_API_KEY', 'JARVIS_LLM_BASE_URL')):
+    base = {k: v for k, v in os.environ.items() if k not in clear}
+    base.update(env)
+    with patch.dict(os.environ, base, clear=True), \
+         patch('src.integrations.second_brain.build_context_packet', return_value='p'), \
+         patch('src.integrations.second_brain._request_json', return_value=OK_BODY) as req:
+        result = call_second_brain(task='t')
+    return result, req
+
+
+class SecondBrainEndpointTests(unittest.TestCase):
+    def test_no_key_call_works_without_auth_header(self):
+        result, req = _call({})
+        self.assertEqual(result.status, 'ok')
+        self.assertEqual(req.call_args.args[0], 'http://localhost:11434/v1/chat/completions')
+        self.assertNotIn('Authorization', req.call_args.kwargs['headers'])
+
+    def test_key_sends_authorization_header(self):
+        result, req = _call({'OPENROUTER_API_KEY': 'fallback'})
+        self.assertEqual(req.call_args.kwargs['headers']['Authorization'], 'Bearer fallback')
+        result, req = _call({'OPENROUTER_API_KEY': 'fallback', 'JARVIS_LLM_API_KEY': 'primary'})
+        self.assertEqual(req.call_args.kwargs['headers']['Authorization'], 'Bearer primary')
+
+    def test_custom_base_url_used(self):
+        _, req = _call({'JARVIS_LLM_BASE_URL': 'https://openrouter.ai/api/v1/'})
+        self.assertEqual(req.call_args.args[0], 'https://openrouter.ai/api/v1/chat/completions')
+
+    def test_connection_error_returns_structured_error(self):
+        with patch.dict(os.environ, {}, clear=False), \
+             patch('src.integrations.second_brain.build_context_packet', return_value='p'), \
+             patch('src.integrations.second_brain._request_json', side_effect=RuntimeError('Network error: refused')):
+            result = call_second_brain(task='t')
+        self.assertEqual(result.status, 'error')
+        self.assertIn('refused', result.error)

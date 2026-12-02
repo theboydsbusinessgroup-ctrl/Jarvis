@@ -12,7 +12,9 @@ from urllib.request import Request, urlopen
 STATE_OWNER = os.getenv("JARVIS_STATE_OWNER", "theboydsbusinessgroup-ctrl")
 STATE_REPO = os.getenv("JARVIS_STATE_REPO", "Jarvis-State")
 STATE_REF = os.getenv("JARVIS_STATE_REF", "main")
-DEFAULT_MODEL = os.getenv("JARVIS_SECOND_BRAIN_MODEL", "openrouter/free")
+DEFAULT_MODEL = os.getenv("JARVIS_SECOND_BRAIN_MODEL", "qwen2.5:7b")
+
+DEFAULT_BASE_URL = "http://localhost:11434/v1"
 
 DEFAULT_STATE_FILES = (
     "OPERATING_PROTOCOLS.md",
@@ -106,14 +108,8 @@ def build_context_packet(*, task: str, decision_criteria: str = "", review_mode:
 
 
 def call_second_brain(*, task: str, decision_criteria: str = "", review_mode: str = "parallel", evidence: str = "") -> SecondBrainResult:
-    api_key = os.getenv("OPENROUTER_API_KEY")
-    if not api_key:
-        return SecondBrainResult(
-            status="not_configured",
-            model=DEFAULT_MODEL,
-            review_mode=review_mode,
-            error="OPENROUTER_API_KEY is not configured",
-        )
+    api_key = os.getenv("JARVIS_LLM_API_KEY") or os.getenv("OPENROUTER_API_KEY")
+    base_url = (os.getenv("JARVIS_LLM_BASE_URL") or DEFAULT_BASE_URL).rstrip("/")
 
     try:
         packet = build_context_packet(
@@ -134,14 +130,13 @@ def call_second_brain(*, task: str, decision_criteria: str = "", review_mode: st
                 {"role": "user", "content": packet},
             ],
         }
+        headers = {"Content-Type": "application/json", "X-Title": "Jarvis Second Brain"}
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
         data = _request_json(
-            "https://openrouter.ai/api/v1/chat/completions",
+            f"{base_url}/chat/completions",
             method="POST",
-            headers={
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json",
-                "X-Title": "Jarvis Second Brain",
-            },
+            headers=headers,
             body=body,
             timeout=45,
         )
@@ -149,7 +144,7 @@ def call_second_brain(*, task: str, decision_criteria: str = "", review_mode: st
         message = (choices[0].get("message") or {}) if choices else {}
         text = (message.get("content") or "").strip()
         if not text:
-            raise RuntimeError("Claude returned no usable text")
+            raise RuntimeError("Model returned no usable text")
         return SecondBrainResult(
             status="ok",
             model=data.get("model") or DEFAULT_MODEL,
