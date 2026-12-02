@@ -39,7 +39,8 @@ Optional settings:
 - `JARVIS_STATE_OWNER` (default `theboydsbusinessgroup-ctrl`)
 - `JARVIS_STATE_REPO` (default `Jarvis-State`)
 - `JARVIS_STATE_REF` (default `main`)
-- `JARVIS_SECOND_BRAIN_MODEL` (overrides the per-provider default model)
+- `JARVIS_SECOND_BRAIN_MODEL` (overrides the per-provider default model; on the direct Anthropic path a value containing `/`, such as an OpenRouter id, is ignored)
+- `JARVIS_ANTHROPIC_MODEL` (Anthropic direct path only; takes precedence over `JARVIS_SECOND_BRAIN_MODEL`; default `claude-sonnet-5-5`)
 
 ## Review modes
 - `parallel`: the reviewer receives a neutral task without the orchestrator's conclusion.

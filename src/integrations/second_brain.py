@@ -13,6 +13,7 @@ STATE_OWNER = os.getenv("JARVIS_STATE_OWNER", "theboydsbusinessgroup-ctrl")
 STATE_REPO = os.getenv("JARVIS_STATE_REPO", "Jarvis-State")
 STATE_REF = os.getenv("JARVIS_STATE_REF", "main")
 MODEL_OVERRIDE_ENV = "JARVIS_SECOND_BRAIN_MODEL"
+ANTHROPIC_MODEL_ENV = "JARVIS_ANTHROPIC_MODEL"
 ANTHROPIC_MODEL = "claude-sonnet-5-5"
 OPENROUTER_MODEL = "anthropic/claude-sonnet-5"
 OLLAMA_MODEL = "qwen2.5:7b"
@@ -40,6 +41,8 @@ class SecondBrainResult:
     response: str | None = None
     error: str | None = None
     usage: dict[str, Any] | None = None
+    truncated: bool = False
+    note: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -49,6 +52,8 @@ class SecondBrainResult:
             "response": self.response,
             "error": self.error,
             "usage": self.usage,
+            "truncated": self.truncated,
+            "note": self.note,
         }
 
 
@@ -117,6 +122,17 @@ def _model_for(default: str) -> str:
     return os.getenv(MODEL_OVERRIDE_ENV) or default
 
 
+def _anthropic_model() -> str:
+    explicit = os.getenv(ANTHROPIC_MODEL_ENV)
+    if explicit:
+        return explicit
+    shared = os.getenv(MODEL_OVERRIDE_ENV)
+    # OpenRouter-style ids ("vendor/model") are rejected by Anthropic's API.
+    if shared and "/" not in shared:
+        return shared
+    return ANTHROPIC_MODEL
+
+
 def call_second_brain(*, task: str, decision_criteria: str = "", review_mode: str = "parallel", evidence: str = "") -> SecondBrainResult:
     # Provider resolution: explicit OpenAI-compatible URL, Anthropic, OpenRouter, else not configured.
     explicit_base_url = os.getenv("JARVIS_LLM_BASE_URL")
@@ -133,7 +149,7 @@ def call_second_brain(*, task: str, decision_criteria: str = "", review_mode: st
             api_key = openrouter_key
     elif anthropic_key:
         provider = "anthropic"
-        model = _model_for(ANTHROPIC_MODEL)
+        model = _anthropic_model()
         api_key = anthropic_key
     elif openrouter_key:
         provider = "openai_compatible"
@@ -143,7 +159,7 @@ def call_second_brain(*, task: str, decision_criteria: str = "", review_mode: st
     else:
         return SecondBrainResult(
             status="not_configured",
-            model=_model_for(ANTHROPIC_MODEL),
+            model=_anthropic_model(),
             review_mode=review_mode,
             error=NO_LLM_ERROR,
         )
@@ -184,7 +200,9 @@ def call_second_brain(*, task: str, decision_criteria: str = "", review_mode: st
                 for block in (data.get("content") or [])
                 if isinstance(block, dict) and block.get("type") == "text"
             ).strip()
+            truncated = data.get("stop_reason") == "max_tokens"
         else:
+            truncated = False
             body = {
                 "model": model,
                 "temperature": 0.2,
@@ -215,6 +233,8 @@ def call_second_brain(*, task: str, decision_criteria: str = "", review_mode: st
             review_mode=review_mode,
             response=text,
             usage=data.get("usage"),
+            truncated=truncated,
+            note="Response truncated: model hit max_tokens limit." if truncated else None,
         )
     except Exception as exc:
         return SecondBrainResult(

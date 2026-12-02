@@ -55,7 +55,7 @@ OK_BODY = {'choices': [{'message': {'content': 'APPROVE'}}]}
 ANTHROPIC_BODY = {'model': 'claude-sonnet-5-5', 'content': [{'type': 'thinking', 'thinking': 'x'}, {'type': 'text', 'text': 'APPROVE'}],
                   'usage': {'input_tokens': 1, 'output_tokens': 1}}
 KEYS = ('JARVIS_LLM_API_KEY', 'OPENROUTER_API_KEY', 'JARVIS_LLM_BASE_URL', 'ANTHROPIC_API_KEY',
-        'JARVIS_SECOND_BRAIN_MODEL', 'JARVIS_LLM_TIMEOUT')
+        'JARVIS_SECOND_BRAIN_MODEL', 'JARVIS_ANTHROPIC_MODEL', 'JARVIS_LLM_TIMEOUT')
 
 
 def _call(env, body=OK_BODY):
@@ -97,6 +97,30 @@ class SecondBrainEndpointTests(unittest.TestCase):
         _, req = _call({'ANTHROPIC_API_KEY': 'ak', 'JARVIS_SECOND_BRAIN_MODEL': 'claude-x', 'JARVIS_LLM_TIMEOUT': '300'}, ANTHROPIC_BODY)
         self.assertEqual(req.call_args.kwargs['body']['model'], 'claude-x')
         self.assertEqual(req.call_args.kwargs['timeout'], 300)
+
+    def test_anthropic_ignores_openrouter_style_model_id(self):
+        _, req = _call({'ANTHROPIC_API_KEY': 'ak', 'JARVIS_SECOND_BRAIN_MODEL': 'anthropic/claude-sonnet-5'}, ANTHROPIC_BODY)
+        self.assertEqual(req.call_args.kwargs['body']['model'], 'claude-sonnet-5-5')
+
+    def test_jarvis_anthropic_model_takes_precedence(self):
+        _, req = _call({'ANTHROPIC_API_KEY': 'ak', 'JARVIS_SECOND_BRAIN_MODEL': 'claude-x', 'JARVIS_ANTHROPIC_MODEL': 'claude-y'}, ANTHROPIC_BODY)
+        self.assertEqual(req.call_args.kwargs['body']['model'], 'claude-y')
+
+    def test_openrouter_path_keeps_slash_model_override(self):
+        _, req = _call({'OPENROUTER_API_KEY': 'ok', 'JARVIS_SECOND_BRAIN_MODEL': 'anthropic/claude-x'})
+        self.assertEqual(req.call_args.kwargs['body']['model'], 'anthropic/claude-x')
+
+    def test_anthropic_max_tokens_is_ok_but_flagged_truncated(self):
+        result, _ = _call({'ANTHROPIC_API_KEY': 'ak'}, dict(ANTHROPIC_BODY, stop_reason='max_tokens'))
+        self.assertEqual(result.status, 'ok')
+        self.assertTrue(result.truncated)
+        self.assertIn('truncated', result.note)
+        self.assertTrue(result.to_dict()['truncated'])
+
+    def test_anthropic_end_turn_not_truncated(self):
+        result, _ = _call({'ANTHROPIC_API_KEY': 'ak'}, dict(ANTHROPIC_BODY, stop_reason='end_turn'))
+        self.assertFalse(result.truncated)
+        self.assertIsNone(result.note)
 
     def test_anthropic_response_without_text_is_error(self):
         result, _ = _call({'ANTHROPIC_API_KEY': 'ak'}, {'content': [{'type': 'thinking', 'thinking': 'secret'}]})
