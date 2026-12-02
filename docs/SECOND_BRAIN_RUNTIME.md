@@ -23,7 +23,7 @@ Optional settings:
 - `JARVIS_STATE_OWNER` (default `theboydsbusinessgroup-ctrl`)
 - `JARVIS_STATE_REPO` (default `Jarvis-State`)
 - `JARVIS_STATE_REF` (default `main`)
-- `JARVIS_SECOND_BRAIN_MODEL` (default `anthropic/claude-sonnet-5`)
+- `JARVIS_SECOND_BRAIN_MODEL` (default `openrouter/free`; set a paid model explicitly to opt in)
 
 ## Review modes
 - `parallel`: the reviewer receives a neutral task without the orchestrator's conclusion.

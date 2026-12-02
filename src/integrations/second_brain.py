@@ -12,7 +12,7 @@ from urllib.request import Request, urlopen
 STATE_OWNER = os.getenv("JARVIS_STATE_OWNER", "theboydsbusinessgroup-ctrl")
 STATE_REPO = os.getenv("JARVIS_STATE_REPO", "Jarvis-State")
 STATE_REF = os.getenv("JARVIS_STATE_REF", "main")
-CLAUDE_MODEL = os.getenv("JARVIS_SECOND_BRAIN_MODEL", "anthropic/claude-sonnet-5")
+DEFAULT_MODEL = os.getenv("JARVIS_SECOND_BRAIN_MODEL", "openrouter/free")
 
 DEFAULT_STATE_FILES = (
     "OPERATING_PROTOCOLS.md",
@@ -110,7 +110,7 @@ def call_second_brain(*, task: str, decision_criteria: str = "", review_mode: st
     if not api_key:
         return SecondBrainResult(
             status="not_configured",
-            model=CLAUDE_MODEL,
+            model=DEFAULT_MODEL,
             review_mode=review_mode,
             error="OPENROUTER_API_KEY is not configured",
         )
@@ -123,7 +123,7 @@ def call_second_brain(*, task: str, decision_criteria: str = "", review_mode: st
             evidence=evidence,
         )
         body = {
-            "model": CLAUDE_MODEL,
+            "model": DEFAULT_MODEL,
             "temperature": 0.2,
             "max_tokens": 1200,
             "messages": [
@@ -152,7 +152,7 @@ def call_second_brain(*, task: str, decision_criteria: str = "", review_mode: st
             raise RuntimeError("Claude returned no usable text")
         return SecondBrainResult(
             status="ok",
-            model=data.get("model") or CLAUDE_MODEL,
+            model=data.get("model") or DEFAULT_MODEL,
             review_mode=review_mode,
             response=text,
             usage=data.get("usage"),
@@ -160,7 +160,7 @@ def call_second_brain(*, task: str, decision_criteria: str = "", review_mode: st
     except Exception as exc:
         return SecondBrainResult(
             status="error",
-            model=CLAUDE_MODEL,
+            model=DEFAULT_MODEL,
             review_mode=review_mode,
             error=str(exc),
         )
