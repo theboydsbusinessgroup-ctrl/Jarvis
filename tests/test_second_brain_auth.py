@@ -72,7 +72,7 @@ class SecondBrainEndpointTests(unittest.TestCase):
         self.assertNotIn('Authorization', req.call_args.kwargs['headers'])
 
     def test_key_sends_authorization_header(self):
-        result, req = _call({'OPENROUTER_API_KEY': 'fallback'})
+        result, req = _call({'OPENROUTER_API_KEY': 'fallback', 'JARVIS_LLM_BASE_URL': 'https://openrouter.ai/api/v1'})
         self.assertEqual(req.call_args.kwargs['headers']['Authorization'], 'Bearer fallback')
         result, req = _call({'OPENROUTER_API_KEY': 'fallback', 'JARVIS_LLM_API_KEY': 'primary'})
         self.assertEqual(req.call_args.kwargs['headers']['Authorization'], 'Bearer primary')
@@ -81,10 +81,32 @@ class SecondBrainEndpointTests(unittest.TestCase):
         _, req = _call({'JARVIS_LLM_BASE_URL': 'https://openrouter.ai/api/v1/'})
         self.assertEqual(req.call_args.args[0], 'https://openrouter.ai/api/v1/chat/completions')
 
-    def test_connection_error_returns_structured_error(self):
-        with patch.dict(os.environ, {}, clear=False), \
+    def test_connection_error_with_explicit_url_is_error(self):
+        with patch.dict(os.environ, {'JARVIS_LLM_BASE_URL': 'http://ollama.internal:11434/v1'}, clear=True), \
              patch('src.integrations.second_brain.build_context_packet', return_value='p'), \
              patch('src.integrations.second_brain._request_json', side_effect=RuntimeError('Network error: refused')):
             result = call_second_brain(task='t')
         self.assertEqual(result.status, 'error')
         self.assertIn('refused', result.error)
+
+    def test_connection_error_on_default_url_is_not_configured(self):
+        with patch.dict(os.environ, {}, clear=True), \
+             patch('src.integrations.second_brain.build_context_packet', return_value='p'), \
+             patch('src.integrations.second_brain._request_json', side_effect=RuntimeError('Network error: refused')):
+            result = call_second_brain(task='t')
+        self.assertEqual(result.status, 'not_configured')
+        self.assertEqual(result.error, 'LLM host unreachable: set JARVIS_LLM_BASE_URL to your Ollama server')
+
+    def test_openrouter_key_fallback_only_for_openrouter_host(self):
+        _, req = _call({'OPENROUTER_API_KEY': 'fallback', 'JARVIS_LLM_BASE_URL': 'https://example.com/v1'})
+        self.assertNotIn('Authorization', req.call_args.kwargs['headers'])
+        _, req = _call({'OPENROUTER_API_KEY': 'fallback', 'JARVIS_LLM_BASE_URL': 'https://openrouter.ai/api/v1'})
+        self.assertEqual(req.call_args.kwargs['headers']['Authorization'], 'Bearer fallback')
+        _, req = _call({'JARVIS_LLM_API_KEY': 'primary', 'JARVIS_LLM_BASE_URL': 'https://example.com/v1'})
+        self.assertEqual(req.call_args.kwargs['headers']['Authorization'], 'Bearer primary')
+
+    def test_timeout_configurable_default_120(self):
+        _, req = _call({})
+        self.assertEqual(req.call_args.kwargs['timeout'], 120)
+        _, req = _call({'JARVIS_LLM_TIMEOUT': '300'})
+        self.assertEqual(req.call_args.kwargs['timeout'], 300)

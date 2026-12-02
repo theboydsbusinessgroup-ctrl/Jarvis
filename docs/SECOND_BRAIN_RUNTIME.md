@@ -22,8 +22,9 @@ These must be configured in the deployment environment and never committed to Gi
 Install Ollama (https://ollama.com), then run `ollama pull qwen2.5:7b` (Apache-2.0 open weights). No API key is needed.
 
 Optional settings:
-- `JARVIS_LLM_BASE_URL` (default `http://localhost:11434/v1`; calls `POST {base}/chat/completions`). Set to `https://openrouter.ai/api/v1` to use OpenRouter.
-- `JARVIS_LLM_API_KEY` (falls back to `OPENROUTER_API_KEY`; the Authorization header is sent only if a key is set)
+- `JARVIS_LLM_BASE_URL` (default `http://localhost:11434/v1`; calls `POST {base}/chat/completions`). Set to `https://openrouter.ai/api/v1` to use OpenRouter, and also set `JARVIS_SECOND_BRAIN_MODEL` to an OpenRouter model id (for example `openai/gpt-4o-mini`); the default `qwen2.5:7b` is not an OpenRouter id. If the default localhost URL is unreachable, the endpoint returns 503 ("LLM host unreachable").
+- `JARVIS_LLM_API_KEY` (applies to any host; `OPENROUTER_API_KEY` is used as a fallback only when the base URL host is `openrouter.ai`; the Authorization header is sent only if a key is set)
+- `JARVIS_LLM_TIMEOUT` (seconds, default `120`; local models can be slow on first load)
 - `JARVIS_STATE_OWNER` (default `theboydsbusinessgroup-ctrl`)
 - `JARVIS_STATE_REPO` (default `Jarvis-State`)
 - `JARVIS_STATE_REF` (default `main`)

@@ -6,7 +6,7 @@ import os
 from dataclasses import dataclass
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 from urllib.request import Request, urlopen
 
 STATE_OWNER = os.getenv("JARVIS_STATE_OWNER", "theboydsbusinessgroup-ctrl")
@@ -108,8 +108,18 @@ def build_context_packet(*, task: str, decision_criteria: str = "", review_mode:
 
 
 def call_second_brain(*, task: str, decision_criteria: str = "", review_mode: str = "parallel", evidence: str = "") -> SecondBrainResult:
-    api_key = os.getenv("JARVIS_LLM_API_KEY") or os.getenv("OPENROUTER_API_KEY")
-    base_url = (os.getenv("JARVIS_LLM_BASE_URL") or DEFAULT_BASE_URL).rstrip("/")
+    explicit_base_url = os.getenv("JARVIS_LLM_BASE_URL")
+    base_url = (explicit_base_url or DEFAULT_BASE_URL).rstrip("/")
+    host = (urlparse(base_url).hostname or "").lower()
+    api_key = os.getenv("JARVIS_LLM_API_KEY")
+    if not api_key and (host == "openrouter.ai" or host.endswith(".openrouter.ai")):
+        api_key = os.getenv("OPENROUTER_API_KEY")
+    try:
+        timeout = float(os.getenv("JARVIS_LLM_TIMEOUT") or 120)
+        if timeout <= 0:
+            timeout = 120
+    except ValueError:
+        timeout = 120
 
     try:
         packet = build_context_packet(
@@ -138,7 +148,7 @@ def call_second_brain(*, task: str, decision_criteria: str = "", review_mode: st
             method="POST",
             headers=headers,
             body=body,
-            timeout=45,
+            timeout=timeout,
         )
         choices = data.get("choices") or []
         message = (choices[0].get("message") or {}) if choices else {}
@@ -153,6 +163,13 @@ def call_second_brain(*, task: str, decision_criteria: str = "", review_mode: st
             usage=data.get("usage"),
         )
     except Exception as exc:
+        if not explicit_base_url and str(exc).startswith("Network error"):
+            return SecondBrainResult(
+                status="not_configured",
+                model=DEFAULT_MODEL,
+                review_mode=review_mode,
+                error="LLM host unreachable: set JARVIS_LLM_BASE_URL to your Ollama server",
+            )
         return SecondBrainResult(
             status="error",
             model=DEFAULT_MODEL,
