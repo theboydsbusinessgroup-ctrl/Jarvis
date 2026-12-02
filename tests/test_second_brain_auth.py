@@ -40,7 +40,7 @@ class SecondBrainSecurityTests(unittest.TestCase):
         self.assertIsNone(result['observed_at'])
 
     def test_reasoning_only_response_is_not_returned_as_final_answer(self):
-        with patch.dict(os.environ, {'JARVIS_LLM_API_KEY': 'test-key'}), \
+        with patch.dict(os.environ, {'JARVIS_LLM_BASE_URL': 'http://x/v1', 'JARVIS_LLM_API_KEY': 'test-key'}), \
              patch('src.integrations.second_brain.build_context_packet', return_value='test packet'), \
              patch('src.integrations.second_brain._request_json', return_value={
                  'choices': [{'message': {'content': '', 'reasoning': 'private internal reasoning'}}],
@@ -52,34 +52,95 @@ class SecondBrainSecurityTests(unittest.TestCase):
 
 
 OK_BODY = {'choices': [{'message': {'content': 'APPROVE'}}]}
+ANTHROPIC_BODY = {'model': 'claude-sonnet-5-5', 'content': [{'type': 'thinking', 'thinking': 'x'}, {'type': 'text', 'text': 'APPROVE'}],
+                  'usage': {'input_tokens': 1, 'output_tokens': 1}}
+KEYS = ('JARVIS_LLM_API_KEY', 'OPENROUTER_API_KEY', 'JARVIS_LLM_BASE_URL', 'ANTHROPIC_API_KEY',
+        'JARVIS_SECOND_BRAIN_MODEL', 'JARVIS_LLM_TIMEOUT')
 
 
-def _call(env, clear=('JARVIS_LLM_API_KEY', 'OPENROUTER_API_KEY', 'JARVIS_LLM_BASE_URL')):
-    base = {k: v for k, v in os.environ.items() if k not in clear}
-    base.update(env)
-    with patch.dict(os.environ, base, clear=True), \
+def _call(env, body=OK_BODY):
+    with patch.dict(os.environ, env, clear=True), \
          patch('src.integrations.second_brain.build_context_packet', return_value='p'), \
-         patch('src.integrations.second_brain._request_json', return_value=OK_BODY) as req:
+         patch('src.integrations.second_brain._request_json', return_value=body) as req:
         result = call_second_brain(task='t')
     return result, req
 
 
 class SecondBrainEndpointTests(unittest.TestCase):
-    def test_no_key_call_works_without_auth_header(self):
-        result, req = _call({})
+    def test_branch1_base_url_uses_openai_compatible_path(self):
+        result, req = _call({'JARVIS_LLM_BASE_URL': 'http://localhost:11434/v1/', 'ANTHROPIC_API_KEY': 'a', 'OPENROUTER_API_KEY': 'o'})
         self.assertEqual(result.status, 'ok')
         self.assertEqual(req.call_args.args[0], 'http://localhost:11434/v1/chat/completions')
-        self.assertNotIn('Authorization', req.call_args.kwargs['headers'])
+        self.assertEqual(req.call_args.kwargs['body']['model'], 'qwen2.5:7b')
+        headers = req.call_args.kwargs['headers']
+        self.assertNotIn('Authorization', headers)
+        self.assertNotIn('x-api-key', headers)
+
+    def test_branch2_anthropic_request_shape_and_headers(self):
+        result, req = _call({'ANTHROPIC_API_KEY': 'ak', 'OPENROUTER_API_KEY': 'ok'}, ANTHROPIC_BODY)
+        self.assertEqual(result.status, 'ok')
+        self.assertEqual(result.response, 'APPROVE')
+        self.assertEqual(result.model, 'claude-sonnet-5-5')
+        self.assertEqual(result.usage, ANTHROPIC_BODY['usage'])
+        self.assertEqual(req.call_args.args[0], 'https://api.anthropic.com/v1/messages')
+        self.assertEqual(req.call_args.kwargs['method'], 'POST')
+        self.assertEqual(req.call_args.kwargs['headers'], {
+            'x-api-key': 'ak', 'anthropic-version': '2023-06-01', 'content-type': 'application/json'})
+        body = req.call_args.kwargs['body']
+        self.assertEqual(body['model'], 'claude-sonnet-5-5')
+        self.assertIn('system', body)
+        self.assertEqual(body['messages'], [{'role': 'user', 'content': 'p'}])
+        self.assertIn('max_tokens', body)
+        self.assertEqual(req.call_args.kwargs['timeout'], 120)
+
+    def test_anthropic_model_and_timeout_overrides(self):
+        _, req = _call({'ANTHROPIC_API_KEY': 'ak', 'JARVIS_SECOND_BRAIN_MODEL': 'claude-x', 'JARVIS_LLM_TIMEOUT': '300'}, ANTHROPIC_BODY)
+        self.assertEqual(req.call_args.kwargs['body']['model'], 'claude-x')
+        self.assertEqual(req.call_args.kwargs['timeout'], 300)
+
+    def test_anthropic_response_without_text_is_error(self):
+        result, _ = _call({'ANTHROPIC_API_KEY': 'ak'}, {'content': [{'type': 'thinking', 'thinking': 'secret'}]})
+        self.assertEqual(result.status, 'error')
+        self.assertIsNone(result.response)
+        self.assertNotIn('secret', result.error)
+
+    def test_anthropic_http_error_is_error_result(self):
+        with patch.dict(os.environ, {'ANTHROPIC_API_KEY': 'ak'}, clear=True), \
+             patch('src.integrations.second_brain.build_context_packet', return_value='p'), \
+             patch('src.integrations.second_brain._request_json', side_effect=RuntimeError('HTTP 401: bad')):
+            result = call_second_brain(task='t')
+        self.assertEqual(result.status, 'error')
+        self.assertIn('HTTP 401', result.error)
+
+    def test_branch3_openrouter_defaults(self):
+        result, req = _call({'OPENROUTER_API_KEY': 'ok'})
+        self.assertEqual(result.status, 'ok')
+        self.assertEqual(req.call_args.args[0], 'https://openrouter.ai/api/v1/chat/completions')
+        self.assertEqual(req.call_args.kwargs['headers']['Authorization'], 'Bearer ok')
+        self.assertEqual(req.call_args.kwargs['body']['model'], 'anthropic/claude-sonnet-5')
+
+    def test_branch4_nothing_configured(self):
+        with patch.dict(os.environ, {}, clear=True), \
+             patch('src.integrations.second_brain.build_context_packet', return_value='p'), \
+             patch('src.integrations.second_brain._request_json') as req:
+            result = call_second_brain(task='t')
+        self.assertEqual(result.status, 'not_configured')
+        self.assertEqual(result.error, 'No LLM configured: set ANTHROPIC_API_KEY')
+        req.assert_not_called()
+
+    def test_anthropic_key_never_sent_to_other_hosts(self):
+        _, req = _call({'ANTHROPIC_API_KEY': 'ak', 'JARVIS_LLM_BASE_URL': 'https://example.com/v1', 'JARVIS_LLM_API_KEY': 'p'})
+        self.assertNotIn('ak', str(req.call_args))
+        _, req = _call({'ANTHROPIC_API_KEY': 'ak', 'OPENROUTER_API_KEY': 'ok'}, ANTHROPIC_BODY)
+        self.assertNotIn('ok', str(req.call_args.kwargs['headers'].values()))
+        _, req = _call({'ANTHROPIC_API_KEY': 'ak', 'JARVIS_LLM_BASE_URL': 'https://openrouter.ai/api/v1', 'OPENROUTER_API_KEY': 'ok'})
+        self.assertNotIn('ak', str(req.call_args))
 
     def test_key_sends_authorization_header(self):
-        result, req = _call({'OPENROUTER_API_KEY': 'fallback', 'JARVIS_LLM_BASE_URL': 'https://openrouter.ai/api/v1'})
+        _, req = _call({'OPENROUTER_API_KEY': 'fallback', 'JARVIS_LLM_BASE_URL': 'https://openrouter.ai/api/v1'})
         self.assertEqual(req.call_args.kwargs['headers']['Authorization'], 'Bearer fallback')
-        result, req = _call({'OPENROUTER_API_KEY': 'fallback', 'JARVIS_LLM_API_KEY': 'primary'})
+        _, req = _call({'OPENROUTER_API_KEY': 'fallback', 'JARVIS_LLM_API_KEY': 'primary', 'JARVIS_LLM_BASE_URL': 'https://openrouter.ai/api/v1'})
         self.assertEqual(req.call_args.kwargs['headers']['Authorization'], 'Bearer primary')
-
-    def test_custom_base_url_used(self):
-        _, req = _call({'JARVIS_LLM_BASE_URL': 'https://openrouter.ai/api/v1/'})
-        self.assertEqual(req.call_args.args[0], 'https://openrouter.ai/api/v1/chat/completions')
 
     def test_connection_error_with_explicit_url_is_error(self):
         with patch.dict(os.environ, {'JARVIS_LLM_BASE_URL': 'http://ollama.internal:11434/v1'}, clear=True), \
@@ -89,24 +150,14 @@ class SecondBrainEndpointTests(unittest.TestCase):
         self.assertEqual(result.status, 'error')
         self.assertIn('refused', result.error)
 
-    def test_connection_error_on_default_url_is_not_configured(self):
-        with patch.dict(os.environ, {}, clear=True), \
-             patch('src.integrations.second_brain.build_context_packet', return_value='p'), \
-             patch('src.integrations.second_brain._request_json', side_effect=RuntimeError('Network error: refused')):
-            result = call_second_brain(task='t')
-        self.assertEqual(result.status, 'not_configured')
-        self.assertEqual(result.error, 'LLM host unreachable: set JARVIS_LLM_BASE_URL to your Ollama server')
-
     def test_openrouter_key_fallback_only_for_openrouter_host(self):
         _, req = _call({'OPENROUTER_API_KEY': 'fallback', 'JARVIS_LLM_BASE_URL': 'https://example.com/v1'})
         self.assertNotIn('Authorization', req.call_args.kwargs['headers'])
-        _, req = _call({'OPENROUTER_API_KEY': 'fallback', 'JARVIS_LLM_BASE_URL': 'https://openrouter.ai/api/v1'})
-        self.assertEqual(req.call_args.kwargs['headers']['Authorization'], 'Bearer fallback')
         _, req = _call({'JARVIS_LLM_API_KEY': 'primary', 'JARVIS_LLM_BASE_URL': 'https://example.com/v1'})
         self.assertEqual(req.call_args.kwargs['headers']['Authorization'], 'Bearer primary')
 
     def test_timeout_configurable_default_120(self):
-        _, req = _call({})
+        _, req = _call({'JARVIS_LLM_BASE_URL': 'http://x/v1'})
         self.assertEqual(req.call_args.kwargs['timeout'], 120)
-        _, req = _call({'JARVIS_LLM_TIMEOUT': '300'})
+        _, req = _call({'JARVIS_LLM_BASE_URL': 'http://x/v1', 'JARVIS_LLM_TIMEOUT': '300'})
         self.assertEqual(req.call_args.kwargs['timeout'], 300)

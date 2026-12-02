@@ -12,9 +12,15 @@ from urllib.request import Request, urlopen
 STATE_OWNER = os.getenv("JARVIS_STATE_OWNER", "theboydsbusinessgroup-ctrl")
 STATE_REPO = os.getenv("JARVIS_STATE_REPO", "Jarvis-State")
 STATE_REF = os.getenv("JARVIS_STATE_REF", "main")
-DEFAULT_MODEL = os.getenv("JARVIS_SECOND_BRAIN_MODEL", "qwen2.5:7b")
-
-DEFAULT_BASE_URL = "http://localhost:11434/v1"
+MODEL_OVERRIDE_ENV = "JARVIS_SECOND_BRAIN_MODEL"
+ANTHROPIC_MODEL = "claude-sonnet-5-5"
+OPENROUTER_MODEL = "anthropic/claude-sonnet-5"
+OLLAMA_MODEL = "qwen2.5:7b"
+ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
+ANTHROPIC_VERSION = "2023-06-01"
+OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+NO_LLM_ERROR = "No LLM configured: set ANTHROPIC_API_KEY"
+SYSTEM_PROMPT = "You are Jarvis's independent second-brain CTO/red-team reviewer. Follow the supplied output contract. Be concise, challenge assumptions, and do not reveal chain-of-thought."
 
 DEFAULT_STATE_FILES = (
     "OPERATING_PROTOCOLS.md",
@@ -107,13 +113,41 @@ def build_context_packet(*, task: str, decision_criteria: str = "", review_mode:
     return "\n".join(sections)
 
 
+def _model_for(default: str) -> str:
+    return os.getenv(MODEL_OVERRIDE_ENV) or default
+
+
 def call_second_brain(*, task: str, decision_criteria: str = "", review_mode: str = "parallel", evidence: str = "") -> SecondBrainResult:
+    # Provider resolution: explicit OpenAI-compatible URL, Anthropic, OpenRouter, else not configured.
     explicit_base_url = os.getenv("JARVIS_LLM_BASE_URL")
-    base_url = (explicit_base_url or DEFAULT_BASE_URL).rstrip("/")
-    host = (urlparse(base_url).hostname or "").lower()
-    api_key = os.getenv("JARVIS_LLM_API_KEY")
-    if not api_key and (host == "openrouter.ai" or host.endswith(".openrouter.ai")):
-        api_key = os.getenv("OPENROUTER_API_KEY")
+    anthropic_key = os.getenv("ANTHROPIC_API_KEY")
+    openrouter_key = os.getenv("OPENROUTER_API_KEY")
+
+    if explicit_base_url:
+        provider = "openai_compatible"
+        model = _model_for(OLLAMA_MODEL)
+        base_url = explicit_base_url.rstrip("/")
+        host = (urlparse(base_url).hostname or "").lower()
+        api_key = os.getenv("JARVIS_LLM_API_KEY")
+        if not api_key and (host == "openrouter.ai" or host.endswith(".openrouter.ai")):
+            api_key = openrouter_key
+    elif anthropic_key:
+        provider = "anthropic"
+        model = _model_for(ANTHROPIC_MODEL)
+        api_key = anthropic_key
+    elif openrouter_key:
+        provider = "openai_compatible"
+        model = _model_for(OPENROUTER_MODEL)
+        base_url = OPENROUTER_BASE_URL
+        api_key = openrouter_key
+    else:
+        return SecondBrainResult(
+            status="not_configured",
+            model=_model_for(ANTHROPIC_MODEL),
+            review_mode=review_mode,
+            error=NO_LLM_ERROR,
+        )
+
     try:
         timeout = float(os.getenv("JARVIS_LLM_TIMEOUT") or 120)
         if timeout <= 0:
@@ -128,51 +162,64 @@ def call_second_brain(*, task: str, decision_criteria: str = "", review_mode: st
             review_mode=review_mode,
             evidence=evidence,
         )
-        body = {
-            "model": DEFAULT_MODEL,
-            "temperature": 0.2,
-            "max_tokens": 1200,
-            "messages": [
-                {
-                    "role": "system",
-                    "content": "You are Jarvis's independent second-brain CTO/red-team reviewer. Follow the supplied output contract. Be concise, challenge assumptions, and do not reveal chain-of-thought.",
+        if provider == "anthropic":
+            data = _request_json(
+                ANTHROPIC_URL,
+                method="POST",
+                headers={
+                    "x-api-key": api_key,
+                    "anthropic-version": ANTHROPIC_VERSION,
+                    "content-type": "application/json",
                 },
-                {"role": "user", "content": packet},
-            ],
-        }
-        headers = {"Content-Type": "application/json", "X-Title": "Jarvis Second Brain"}
-        if api_key:
-            headers["Authorization"] = f"Bearer {api_key}"
-        data = _request_json(
-            f"{base_url}/chat/completions",
-            method="POST",
-            headers=headers,
-            body=body,
-            timeout=timeout,
-        )
-        choices = data.get("choices") or []
-        message = (choices[0].get("message") or {}) if choices else {}
-        text = (message.get("content") or "").strip()
+                body={
+                    "model": model,
+                    "max_tokens": 1200,
+                    "system": SYSTEM_PROMPT,
+                    "messages": [{"role": "user", "content": packet}],
+                },
+                timeout=timeout,
+            )
+            text = "".join(
+                block.get("text") or ""
+                for block in (data.get("content") or [])
+                if isinstance(block, dict) and block.get("type") == "text"
+            ).strip()
+        else:
+            body = {
+                "model": model,
+                "temperature": 0.2,
+                "max_tokens": 1200,
+                "messages": [
+                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "user", "content": packet},
+                ],
+            }
+            headers = {"Content-Type": "application/json", "X-Title": "Jarvis Second Brain"}
+            if api_key:
+                headers["Authorization"] = f"Bearer {api_key}"
+            data = _request_json(
+                f"{base_url}/chat/completions",
+                method="POST",
+                headers=headers,
+                body=body,
+                timeout=timeout,
+            )
+            choices = data.get("choices") or []
+            message = (choices[0].get("message") or {}) if choices else {}
+            text = (message.get("content") or "").strip()
         if not text:
             raise RuntimeError("Model returned no usable text")
         return SecondBrainResult(
             status="ok",
-            model=data.get("model") or DEFAULT_MODEL,
+            model=data.get("model") or model,
             review_mode=review_mode,
             response=text,
             usage=data.get("usage"),
         )
     except Exception as exc:
-        if not explicit_base_url and str(exc).startswith("Network error"):
-            return SecondBrainResult(
-                status="not_configured",
-                model=DEFAULT_MODEL,
-                review_mode=review_mode,
-                error="LLM host unreachable: set JARVIS_LLM_BASE_URL to your Ollama server",
-            )
         return SecondBrainResult(
             status="error",
-            model=DEFAULT_MODEL,
+            model=model,
             review_mode=review_mode,
             error=str(exc),
         )
